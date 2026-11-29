@@ -4,3 +4,4 @@ mutagen==1.48.1
 pillow==12.3.0
 Pygments==2.21.0
 rich==15.0.0
+smbprotocol==1.17.0

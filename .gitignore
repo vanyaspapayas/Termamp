@@ -4,6 +4,6 @@ db/*
 .DS_Store
 .__
 !music/.gitkeep
-
+.env
 !db/.gitkeep
 __pycache__

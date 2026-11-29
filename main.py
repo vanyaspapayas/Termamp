@@ -6,6 +6,7 @@ from rich import box
 from rich.padding import Padding
 from img2ascii import img_to_ascii
 from collections import defaultdict
+import argparse
 
 import sqlite3
 import subprocess
@@ -142,7 +143,7 @@ def scan_path(root, conn):
     output = []
     for file in files:
         if not file.is_file(): continue
-        if file.suffix.lower() not in {".mp3", ".flac"}: continue
+        if file.suffix.lower() not in {".mp3", ".flac", ".m4a"}: continue
 
         audio = File(file, easy=True)
         if audio is None: continue # metadata is not readable, skip for now
@@ -321,7 +322,7 @@ def reset(console, conn):
         console.print("Could not remove the database file")
 
 def init_scan():
-    conn = sqlite3.connect(BASE / "db" / "MUSIC.db")
+    conn = sqlite3.connect(BASE / "db" / "local.db")
     init_db(conn)
     initial_scan = scan_path(MUSIC, conn)
     count = len(initial_scan)
@@ -336,6 +337,20 @@ def create_albums_dict(conn):
     return layout
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "-s", "--storage",
+        choices=["local", "smb"],
+        default="local",
+        help="Where to load music from (default: local)",
+    )
+    parser.add_argument(
+        "--no-scan",
+        action="store_true",
+        help="Skip scanning on startup",
+    )
+    args = parser.parse_args()
+    
     console = Console()
     console.print()
     print(open(BASE / "banner.txt").read())
@@ -343,7 +358,7 @@ if __name__ == "__main__":
     console.print("Termamp v0.0.1\nFree to use\n", highlight=False)
 
     initial_scan, count = init_scan()
-    conn = sqlite3.connect(BASE / "db" / "MUSIC.db")
+    conn = sqlite3.connect(BASE / "db" / "local.db")
     # REPL
     layout = create_albums_dict(conn)
     current_album = None
