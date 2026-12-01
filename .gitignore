@@ -7,3 +7,4 @@ db/*
 .env
 !db/.gitkeep
 __pycache__
+cache/
