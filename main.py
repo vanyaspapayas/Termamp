@@ -6,8 +6,9 @@ from rich import box
 from rich.padding import Padding
 from img2ascii import img_to_ascii
 from collections import defaultdict
-import argparse
+from storage import LocalStorage, SMBStorage
 
+import argparse
 import sqlite3
 import subprocess
 import os
@@ -56,7 +57,22 @@ def init_db(conn):
     """)
     # genre might be an array tho TODO
 
-def get_or_create_album(audio, path, conn, root):
+
+def find_album_cover(album_dir, images):
+    path_cover = None
+    for image in images:
+        if image.stem.lower() in {"cover", "picture", "front"} and image.is_relative_to(album_dir):
+            path_cover = image
+            break
+    else:
+        for image in images:
+            if image.is_relative_to(album_dir):
+                path_cover = image
+                break
+    return str(path_cover)
+
+
+def get_or_create_album(audio, path, conn, images):
     """ create albums if non existent. define album_key from album name and artist. return id """
     album_name = first(audio, 'album') or path.parent.name
     album_author = first(audio, 'albumartist') or "Unknown Artist"
@@ -75,23 +91,8 @@ def get_or_create_album(audio, path, conn, root):
         genre = first(audio, 'genre')
         year = first(audio, 'date')
 
-        dir = BASE / root / path.parent
-        path_cover = None
-        
-        for file in sorted(dir.rglob("*")):
-            if file.is_file() and file.suffix.lower() in {".jpeg", ".jpg", ".png"} and file.stem.lower() in {"cover", "picture", "front"}:
-                path_cover = str(file.relative_to(root))
-                break
-        else:
-            for file in dir.iterdir():
-                if file.is_file() and file.suffix.lower() in {".jpeg", ".jpg", ".png"}:
-                    path_cover = str(file.relative_to(root))
-                    break
-            else:
-                for file in sorted(dir.rglob("*")):                            
-                    if file.is_file() and file.suffix.lower() in {".jpeg", ".jpg", ".png"}:
-                        path_cover = str(file.relative_to(root))
-                        break
+        # dir = BASE / root / path.parent
+        path_cover = find_album_cover(path.parent, images)
                         
         
         cur = conn.execute("INSERT INTO albums (name, author, genre, year, album_key, cover) VALUES (?,?,?,?,?,?)", (name, author, genre, year, album_key, path_cover))
@@ -123,34 +124,40 @@ def parse_track_number(raw):
         return (SIDES.index(head.upper()) + 1) * 100 + 1
     return None
 
-def track_to_db(audio, path, conn, root):
+def track_to_db(audio, rel, conn, images):
     """ add track to database according to schema """
-    name   = first(audio, 'title')
+    name = first(audio, 'title')
     author = first(audio, 'artist')
     length = int(audio.info.length)
     raw = first(audio, 'tracknumber')
 
     number = parse_track_number(raw)
 
-    album_id = get_or_create_album(audio, path, conn, root)
+    album_id = get_or_create_album(audio, rel, conn, images)
 
-    conn.execute("INSERT INTO tracks (name, author, track_order, length, path, album_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET name = excluded.name, author = excluded.author, length = excluded.length", (name,author,number,length, str(path), album_id, ))
+    conn.execute("INSERT INTO tracks (name, author, track_order, length, path, album_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET name = excluded.name, author = excluded.author, length = excluded.length", (name,author,number,length, str(rel), album_id, ))
 
 
-def scan_path(root, conn): 
+def scan_path(storage, conn): 
     """ iterate all files in given path, add audio files to db """
-    files = root.rglob("*")
+    entries = storage.list_files()
+    images = [Path(e.rel_path) for e in entries if Path(e.rel_path).suffix.lower() in {".png", ".jpg", ".jpeg"}]
     output = []
-    for file in files:
-        if not file.is_file(): continue
-        if file.suffix.lower() not in {".mp3", ".flac", ".m4a"}: continue
 
-        audio = File(file, easy=True)
+    for entry in entries:
+        rel = Path(entry.rel_path)
+
+        if rel.suffix.lower() not in {".mp3", ".flac", ".m4a"}: continue
+        if rel.name == "pineapple.mp3": continue
+
+        audio = None
+        with storage.open_file(entry.rel_path) as f:
+            audio = File(f, easy=True)
+        
         if audio is None: continue # metadata is not readable, skip for now
-        if file.name == "pineapple.mp3": continue
-        result = file.relative_to(root)
-        track_to_db(audio, result, conn, root)
-        output.append((result,audio))
+
+        track_to_db(audio, rel, conn, images)
+        output.append(rel)
 
     conn.commit()
     return output
@@ -201,11 +208,11 @@ def help(console):
     table.add_row("exit", "Leave the application")
     console.print(table)
 
-def scan(console):
+def scan(storage, console):
     init_db(conn)
-    new = scan_path(MUSIC,conn)
-    old_paths = [x[0] for x in initial_scan]
-    differences = [x[0] for x in new if x[0] not in old_paths]
+    new = scan_path(storage,conn)
+    old_paths = [row[0] for row in conn.execute("SELECT path FROM tracks")]
+    differences = [str(x) for x in new if str(x) not in old_paths]
     console.print("Successfuly finished scanning.")
     if len(differences) == 1: console.print("New track added:")
     if len(differences) >= 2: console.print("New tracks added:")
@@ -223,6 +230,8 @@ def rickroll(console):
         console.print("\nYou didn't like it? Oke :(")
 
 def albums(console, layout):
+    count = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
+
     table = Table(box=box.SIMPLE)
     console.print()
     console.print(f"Total tracks in all albums: {count}")
@@ -321,10 +330,9 @@ def reset(console, conn):
     except:
         console.print("Could not remove the database file")
 
-def init_scan():
-    conn = sqlite3.connect(BASE / "db" / "local.db")
+def init_scan(storage, conn):
     init_db(conn)
-    initial_scan = scan_path(MUSIC, conn)
+    initial_scan = scan_path(storage, conn)
     count = len(initial_scan)
     return initial_scan, count
 
@@ -349,50 +357,68 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip scanning on startup",
     )
-    args = parser.parse_args()
+
+    cli_args = parser.parse_args()
     
     console = Console()
-    console.print()
     print(open(BASE / "banner.txt").read())
-    console.print()
-    console.print("Termamp v0.0.1\nFree to use\n", highlight=False)
+    console.print("Termamp v0.0.2\nFree to use\n", highlight=False)
 
-    initial_scan, count = init_scan()
-    conn = sqlite3.connect(BASE / "db" / "local.db")
-    # REPL
-    layout = create_albums_dict(conn)
-    current_album = None
-    current_album_data = None
+    # initial_scan, count = init_scan()
 
-    while True:
-        line = input("$ ")
-        line = line.strip()
-        args = line.split()
-        args[0] = args[0].lower()
-        if args[0] == "help":
-            help(console)
-        elif args[0] == "scan":
-            scan(console)
-            layout = create_albums_dict(conn)
-        elif args[0] == "secret":
-            rickroll(console)
-        elif args[0] == "albums" or args[0] == "album" or args[0] == "list" or (args[0] == "back" and current_album is not None):
-            current_album = None
-            current_album_data = None
-            albums(console, layout)
-        elif args[0] == "open":
-            current_album, current_album_data = open_album(args, console, layout)
-        elif args[0] == "play":
-            play(console, args, current_album, current_album_data)
-        elif args[0] == "back":
-            console.print("Can be done only in album view mode.")
-        elif args[0] == "reset":
-            reset(console, conn)
-            layout = create_albums_dict(conn)
-        elif args[0] == "quit" or args[0] == "exit":
-            console.print("Bye!")
-            console.print("Always remember to listen to good music.")
-            break
-        else:
-            console.print("There is no such command. Check help")
-            
+    storage = None
+    conn = None
+
+    if cli_args.storage == "local":
+        storage = LocalStorage(MUSIC)
+        conn = sqlite3.connect(BASE / "db" / "local.db")
+    else:
+        storage = SMBStorage(
+            server=os.environ.get("SMB_SERVER"),
+            share=os.environ.get("SMB_SHARE"),
+            username=os.environ["SMB_USER"],
+            password=os.environ["SMB_PASS"],
+            cache_dir=Path(__file__).parent / "cache")
+        conn = sqlite3.connect(BASE / "db" / "smb.db")
+
+    with storage:
+        init_db(conn)
+        if cli_args.no_scan == False:
+            init_scan(storage, conn)
+        # REPL
+        layout = create_albums_dict(conn)
+        current_album = None
+        current_album_data = None
+        
+        while True:
+            line = input("$ ")
+            line = line.strip()
+            args = line.split()
+            args[0] = args[0].lower()
+            if args[0] == "help":
+                help(console)
+            elif args[0] == "scan":
+                scan(storage, console)
+                layout = create_albums_dict(conn)
+            elif args[0] == "secret":
+                rickroll(console)
+            elif args[0] == "albums" or args[0] == "album" or args[0] == "list" or (args[0] == "back" and current_album is not None):
+                current_album = None
+                current_album_data = None
+                albums(console, layout)
+            elif args[0] == "open":
+                current_album, current_album_data = open_album(args, console, layout)
+            elif args[0] == "play":
+                play(console, args, current_album, current_album_data)
+            elif args[0] == "back":
+                console.print("Can be done only in album view mode.")
+            elif args[0] == "reset":
+                reset(console, conn)
+                layout = create_albums_dict(conn)
+            elif args[0] == "quit" or args[0] == "exit":
+                console.print("Bye!")
+                console.print("Always remember to listen to good music.")
+                break
+            else:
+                console.print("There is no such command. Check help")
+                
