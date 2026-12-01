@@ -74,6 +74,7 @@ class SMBStorage(StorageManager):
         self.timeout = timeout
 
         self.share_root = rf"\\{server}\{share}"
+        smbclient.ClientConfig(username=username, password=password)
         smbclient.register_session(
             server,
             username=username,
@@ -90,6 +91,8 @@ class SMBStorage(StorageManager):
         def _walk(remote_dir: str, prefix: str = "") -> None:
             with smbclient.scandir(remote_dir) as entries:
                 for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
                     rel_path = f"{prefix}/{entry.name}" if prefix else entry.name
                     if entry.is_dir():
                         _walk(f"{remote_dir}/{entry.name}", rel_path)

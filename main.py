@@ -7,6 +7,7 @@ from rich.padding import Padding
 from img2ascii import img_to_ascii
 from collections import defaultdict
 from storage import LocalStorage, SMBStorage
+from dotenv import load_dotenv
 
 import argparse
 import sqlite3
@@ -15,6 +16,8 @@ import os
 
 BASE = Path(__file__).parent
 MUSIC = BASE / "music"
+
+load_dotenv(BASE / ".env")
 
 # Errors
 
@@ -152,7 +155,10 @@ def scan_path(storage, conn):
 
         audio = None
         with storage.open_file(entry.rel_path) as f:
-            audio = File(f, easy=True)
+            try:
+                audio = File(f, easy=True)
+            except:
+                print("File is not readable")
         
         if audio is None: continue # metadata is not readable, skip for now
 
@@ -210,8 +216,8 @@ def help(console):
 
 def scan(storage, console):
     init_db(conn)
-    new = scan_path(storage,conn)
     old_paths = [row[0] for row in conn.execute("SELECT path FROM tracks")]
+    new = scan_path(storage,conn)
     differences = [str(x) for x in new if str(x) not in old_paths]
     console.print("Successfuly finished scanning.")
     if len(differences) == 1: console.print("New track added:")
@@ -245,7 +251,7 @@ def albums(console, layout):
         table.add_row(str(item[0]), album["author"], album["name"], str(album["year"]))
     console.print(table)
 
-def open_album(args,console, layout):
+def open_album(args,console, layout, storage):
     if len(args) <= 1: 
         console.print("Not enough arguments!")
         console.print("Reference: open 1")
@@ -258,7 +264,7 @@ def open_album(args,console, layout):
     console.print(f"[dim]{album['genre']} · {album['year']}[/dim]\n")
 
     if album['cover']: 
-        console.print(img_to_ascii(MUSIC / album["cover"]))
+        console.print(img_to_ascii(storage.get_path(album['cover'])))
      
     tracks = get_album_tracks(conn, real_id)
 
@@ -278,7 +284,7 @@ def open_album(args,console, layout):
     #     console.print(table)
     return real_id, tracks
 
-def play(console, args, current_album, current_album_data):
+def play(console, args, current_album, current_album_data, storage):
     if len(args) == 1 and current_album is None:
         console.print("You shall first view the album, then play.")
         console.print("Reference: play <id>, <id> - a track id inside the album")
@@ -286,8 +292,7 @@ def play(console, args, current_album, current_album_data):
     elif len(args) == 1 and current_album is not None:
         try:
             for track in current_album_data:
-                track_path = track["path"]
-                track_path = MUSIC / track_path
+                track_path = storage.get_path(track["path"])
                 console.print(f"[dim]Playing:[/dim] {track['name']}")
                 subprocess.run(["afplay", track_path])
         except:
@@ -307,8 +312,7 @@ def play(console, args, current_album, current_album_data):
             else:
                 raise IndexError
             for track in current_album_data[index:]:
-                track_path = track["path"]
-                track_path = MUSIC / track_path
+                track_path = storage.get_path(track["path"])
                 console.print(f"[dim]Playing:[/dim] {track['name']}")
                 subprocess.run(["afplay", track_path])
         except ValueError:
@@ -407,9 +411,9 @@ if __name__ == "__main__":
                 current_album_data = None
                 albums(console, layout)
             elif args[0] == "open":
-                current_album, current_album_data = open_album(args, console, layout)
+                current_album, current_album_data = open_album(args, console, layout, storage)
             elif args[0] == "play":
-                play(console, args, current_album, current_album_data)
+                play(console, args, current_album, current_album_data, storage)
             elif args[0] == "back":
                 console.print("Can be done only in album view mode.")
             elif args[0] == "reset":
