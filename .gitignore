@@ -2,6 +2,7 @@ music/*
 venv/
 db/*
 .DS_Store
+.vscode
 .__
 !music/.gitkeep
 .env

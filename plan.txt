@@ -1,5 +1,5 @@
-Initial scan for audio files in the directory V
-Fill the database — with later additions done manually by command, like add album v
-Functions to work with tracks in the db — list albums, show album by id, retrieve album info, play album or track by id v
-CLI accepting those v 
-Turn images into ASCII V
+Optimise init_scan speed
+A lot of optimisations needed regarding fetching and already fetched in cache (covers, tracks, ...)
+Create built-in player
+Realise cache clearing (most probably add last time played for each track, remove unused ones, cap at 1gb)
+
