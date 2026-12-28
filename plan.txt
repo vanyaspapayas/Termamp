@@ -1,5 +1,0 @@
-Optimise init_scan speed
-A lot of optimisations needed regarding fetching and already fetched in cache (covers, tracks, ...)
-Create built-in player
-Realise cache clearing (most probably add last time played for each track, remove unused ones, cap at 1gb)
-

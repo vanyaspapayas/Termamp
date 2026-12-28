@@ -4,9 +4,10 @@ from rich.console import Console
 from rich.table import Table
 from rich import box
 from rich.padding import Padding
-from img2ascii import img_to_ascii
 from collections import defaultdict
-from storage import LocalStorage, SMBStorage
+from components.img2ascii import img_to_ascii
+from components.storage import LocalStorage, SMBStorage
+from components.player import mpvPlayer
 from dotenv import load_dotenv
 
 import argparse
@@ -78,7 +79,7 @@ def find_album_cover(album_dir, images):
 def get_or_create_album(audio, path, conn, images):
     """ create albums if non existent. define album_key from album name and artist. return id """
     album_name = first(audio, 'album') or path.parent.name
-    album_author = first(audio, 'albumartist') or "Unknown Artist"
+    album_author = first(audio, 'albumartist') or first(audio, 'artist') or "Unknown Artist"
     album_key = album_name + album_author 
     album_key = album_key.strip() 
     album_key = album_key.lower()
@@ -228,7 +229,7 @@ def scan(storage, console):
     conn.commit()
 
 def rickroll(console):
-    print(open(BASE / "secret.txt").read())
+    print(open(BASE / "components/secret.txt").read())
     try:
         subprocess.run(["afplay", BASE / "music" / "pineapple.mp3"])
         console.print("Hope you enjoyed it!")
@@ -284,46 +285,83 @@ def open_album(args,console, layout, storage):
     #     console.print(table)
     return real_id, tracks
 
-def play(console, args, current_album, current_album_data, storage):
-    if len(args) == 1 and current_album is None:
+def play(console, args, current_album, current_album_data, player):
+    if current_album is None:
         console.print("You shall first view the album, then play.")
         console.print("Reference: play <id>, <id> - a track id inside the album")
         console.print("Or just simply: play")
-    elif len(args) == 1 and current_album is not None:
-        try:
-            for track in current_album_data:
-                track_path = storage.get_path(track["path"])
-                console.print(f"[dim]Playing:[/dim] {track['name']}")
-                subprocess.run(["afplay", track_path])
-        except:
-            console.print("\nStopping.")
-    elif len(args) == 2 and current_album is not None:
-        try:
-            # current_track = [track for track in current_album_data if track['track_order'] == int(args[1])][0]
-            # track_path = current_track["path"]
-            # track_path = MUSIC / track_path
-            # console.print(f"[dim]Playing:[/dim] {current_track['name']}")
-            # subprocess.run(["afplay", track_path])
-            index = 0
-            for i, track in enumerate(current_album_data):
-                if int(track["track_order"]) == int(args[1]):
-                    index = i
-                    break
-            else:
-                raise IndexError
-            for track in current_album_data[index:]:
-                track_path = storage.get_path(track["path"])
-                console.print(f"[dim]Playing:[/dim] {track['name']}")
-                subprocess.run(["afplay", track_path])
-        except ValueError:
-            console.print("Track number must be a number.")
-        except IndexError:
-            console.print("No such track in this album.")
-        except KeyboardInterrupt:
-            console.print("\nStopping. ")
-        except:
-            console.print("Invalid arguments.")
 
+    if current_album is not None:
+        try:
+            index = 0
+            if len(args) == 2:
+                for i, track in enumerate(current_album_data):
+                    if int(track["track_order"]) == int(args[1]):
+                        index = i
+                        break
+                else:
+                    raise IndexError
+                
+            queue = [track["path"] for track in current_album_data]
+            player.load_queue(queue, index)
+            console.print(f"Playing {queue[index]}")
+        except ValueError:
+            console.print("Track must be a number.")
+        except IndexError:
+            console.print("No such track number.")
+
+def stop(console, args, current_album, current_album_data, player):
+    queue = player.get_queue()
+    trackindex = player.get_index()
+    track = queue[trackindex]
+
+    if len(queue) > 0:
+        player.stop()
+        console.print(f"Stopped playing {track}.")
+    else:
+        console.print("Nothing to stop.")
+
+def resume(console, args, current_album, current_album_data, player):
+    queue = player.get_queue()
+    trackindex = player.get_index()
+    track = queue[trackindex]
+
+    if len(queue) > 0:
+        player.resume()
+        console.print(f"Resumed {track}.")
+    else:
+        console.print("Nothing to resume.")
+
+def pause(console, args, current_album, current_album_data, player):
+    queue = player.get_queue()
+    trackindex = player.get_index()
+    track = queue[trackindex]
+
+    if len(queue) > 0:
+        player.pause()
+        console.print(f"Paused {track}.")
+    else:
+        console.print("Nothing to pause.")
+
+def seek(console, sec, current_album, current_album_data, player):
+    if ":" in sec:
+        minute,second = map(int, sec.split(':'))
+        seconds = second + minute * 60
+        player.seek_abs(seconds)
+    else:
+        try:
+            seconds = int(sec)
+            player.seek_rel(sec)
+        except ValueError:
+            console.print("Please entry valid seconds")
+
+
+def vol(console, sec, current_album, current_album_data, player):
+    if str(sec).startswith(("-", "+")):
+        player.volume_rel(int(sec))
+    else:
+        player.volume_abs(sec.strip('%'))
+        
 def reset(console, conn):
     try:
         conn.execute("DROP TABLE IF EXISTS tracks")
@@ -365,8 +403,8 @@ if __name__ == "__main__":
     cli_args = parser.parse_args()
     
     console = Console()
-    print(open(BASE / "banner.txt").read())
-    console.print("Termamp v0.0.2\nFree to use\n", highlight=False)
+    print(open(BASE / "components/banner.txt").read())
+    console.print("Termamp v0.0.3\n", highlight=False)
 
     # initial_scan, count = init_scan()
 
@@ -385,7 +423,7 @@ if __name__ == "__main__":
             cache_dir=Path(__file__).parent / "cache")
         conn = sqlite3.connect(BASE / "db" / "smb.db")
 
-    with storage:
+    with storage, mpvPlayer(storage) as player:
         init_db(conn)
         if cli_args.no_scan == False:
             init_scan(storage, conn)
@@ -413,9 +451,27 @@ if __name__ == "__main__":
             elif args[0] == "open":
                 current_album, current_album_data = open_album(args, console, layout, storage)
             elif args[0] == "play":
-                play(console, args, current_album, current_album_data, storage)
+                play(console, args, current_album, current_album_data, player)
+            elif args[0] == "stop":
+                stop(console, args, current_album, current_album_data, player)
+            elif args[0] == "pause":
+                pause(console, args, current_album, current_album_data, player)
+            elif args[0] == "resume" or args[0] == "continue":
+                resume(console, args, current_album, current_album_data, player)
             elif args[0] == "back":
                 console.print("Can be done only in album view mode.")
+            elif args[0] == "go" or args[0] == "seek":
+                if len(args) == 1:
+                    console.print("Specify the offset in seconds or specific timestamp to go to.")
+                else:
+                    sec = args[1].strip()
+                    seek(console, sec, current_album, current_album_data, player)
+            elif args[0] == "vol":
+                if len(args) == 1:
+                    console.print("Specify volume in numbers")
+                else:
+                    sec = args[1].strip()
+                    vol(console, sec, current_album, current_album_data, player)
             elif args[0] == "reset":
                 reset(console, conn)
                 layout = create_albums_dict(conn)
