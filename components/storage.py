@@ -109,7 +109,7 @@ class SMBStorage(StorageManager):
         return result
 
     def open_file(self, rel_path):
-        return smbclient.open_file(self._remote_path(rel_path), mode="rb")
+        return smbclient.open_file(self._remote_path(rel_path), mode="rb", share_access="rwd")
 
     def get_path(self, rel_path):
         clean = rel_path.lstrip('/')
