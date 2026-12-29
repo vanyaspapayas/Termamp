@@ -3,6 +3,7 @@ from mutagen import File
 from rich.console import Console
 from rich.table import Table
 from rich import box
+from rich.progress import track 
 from rich.padding import Padding
 from collections import defaultdict
 from components.img2ascii import img_to_ascii
@@ -154,7 +155,7 @@ def scan_path(storage, conn):
         for path, size, mtime in conn.execute("SELECT path, size, mtime FROM tracks")
     }
 
-    for entry in entries:
+    for entry in track(entries, description="Scanning..."):
         rel = Path(entry.rel_path)
 
         if rel.suffix.lower() not in {".mp3", ".flac", ".m4a"}: continue
