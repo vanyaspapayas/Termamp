@@ -56,7 +56,9 @@ def init_db(conn):
             track_order    INTEGER,
             length         INTEGER,
             path           TEXT NOT NULL UNIQUE, 
-            album_id       INTEGER REFERENCES albums(id)
+            album_id       INTEGER REFERENCES albums(id),
+            size           INTEGER,
+            mtime          REAL
         )
     """)
     # genre might be an array tho TODO
@@ -73,7 +75,7 @@ def find_album_cover(album_dir, images):
             if image.is_relative_to(album_dir):
                 path_cover = image
                 break
-    return str(path_cover)
+    return str(path_cover) if path_cover != None else None
 
 
 def get_or_create_album(audio, path, conn, images):
@@ -128,7 +130,7 @@ def parse_track_number(raw):
         return (SIDES.index(head.upper()) + 1) * 100 + 1
     return None
 
-def track_to_db(audio, rel, conn, images):
+def track_to_db(audio, rel, conn, images, size, mtime):
     """ add track to database according to schema """
     name = first(audio, 'title')
     author = first(audio, 'artist')
@@ -139,7 +141,7 @@ def track_to_db(audio, rel, conn, images):
 
     album_id = get_or_create_album(audio, rel, conn, images)
 
-    conn.execute("INSERT INTO tracks (name, author, track_order, length, path, album_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET name = excluded.name, author = excluded.author, length = excluded.length", (name,author,number,length, str(rel), album_id, ))
+    conn.execute("INSERT INTO tracks (name, author, track_order, length, path, album_id, size, mtime) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET name = excluded.name, author = excluded.author, length = excluded.length, album_id = excluded.album_id, size = excluded.size, mtime = excluded.mtime", (name,author,number,length, str(rel), album_id, size, mtime ))
 
 
 def scan_path(storage, conn): 
@@ -147,12 +149,20 @@ def scan_path(storage, conn):
     entries = storage.list_files()
     images = [Path(e.rel_path) for e in entries if Path(e.rel_path).suffix.lower() in {".png", ".jpg", ".jpeg"}]
     output = []
+    known = {
+        path: (size, mtime)
+        for path, size, mtime in conn.execute("SELECT path, size, mtime FROM tracks")
+    }
 
     for entry in entries:
         rel = Path(entry.rel_path)
 
         if rel.suffix.lower() not in {".mp3", ".flac", ".m4a"}: continue
         if rel.name == "pineapple.mp3": continue
+
+        prev = known.get(entry.rel_path)
+        if prev is not None and prev[0] == entry.size and int(prev[1]) == int(entry.mtime):
+            continue
 
         audio = None
         with storage.open_file(entry.rel_path) as f:
@@ -163,7 +173,7 @@ def scan_path(storage, conn):
         
         if audio is None: continue # metadata is not readable, skip for now
 
-        track_to_db(audio, rel, conn, images)
+        track_to_db(audio, rel, conn, images, entry.size, entry.mtime)
         output.append(rel)
 
     conn.commit()
@@ -313,9 +323,9 @@ def play(console, args, current_album, current_album_data, player):
 def stop(console, args, current_album, current_album_data, player):
     queue = player.get_queue()
     trackindex = player.get_index()
-    track = queue[trackindex]
 
     if len(queue) > 0:
+        track = queue[trackindex]
         player.stop()
         console.print(f"Stopped playing {track}.")
     else:
@@ -444,7 +454,12 @@ if __name__ == "__main__":
                 layout = create_albums_dict(conn)
             elif args[0] == "secret":
                 rickroll(console)
-            elif args[0] == "albums" or args[0] == "album" or args[0] == "list" or (args[0] == "back" and current_album is not None):
+            elif (args[0] == "back" and current_album is not None):
+                stop(console, args, current_album, current_album_data, player)
+                current_album = None
+                current_album_data = None
+                albums(console, layout)
+            elif args[0] == "albums" or args[0] == "album" or args[0] == "list":
                 current_album = None
                 current_album_data = None
                 albums(console, layout)
