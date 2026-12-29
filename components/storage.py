@@ -97,12 +97,12 @@ class SMBStorage(StorageManager):
                     if entry.is_dir():
                         _walk(f"{remote_dir}/{entry.name}", rel_path)
                     elif entry.is_file():
-                        stat = entry.stat()
+                        stat = entry.smb_info
                         result.append(
                             FileEntry(
                                 rel_path=rel_path,
-                                size=stat.st_size,
-                                mtime=stat.st_mtime,
+                                size=stat.end_of_file,
+                                mtime=stat.last_write_time.timestamp(),
                             )
                         )
         _walk(self.share_root)
